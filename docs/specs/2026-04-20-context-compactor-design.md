@@ -8,9 +8,7 @@
 
 Large language models exhibit *output decay*: response quality degrades as the context window fills, independent of the hard token limit. Public long-context benchmarks (Lost-in-the-Middle, RULER, NeedleInAHaystack) show meaningful degradation beginning in the 30–50% fill range for reasoning-heavy work, steepening past ~70%.
 
-Claude Code's built-in auto-compact fires at ~83% — well inside the degraded zone. By the time it triggers, the session has already been producing lower-quality output for many turns. Users who want to preserve quality either have to watch the context bar themselves and call `/compact` at the right moment, or set `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` to a lower global value and hope that number is right for every task.
-
-Neither option is good. Manual watching is cognitive load; a global override is blunt — code-editing sessions and long-document sessions have different decay profiles.
+Claude Code's built-in auto-compact triggers only when the context window approaches exhaustion — well inside the degraded zone. By the time it fires, the session has already been producing lower-quality output for many turns. A user who wants to preserve quality has to watch the statusline themselves and call `/compact` at the right moment, which is cognitive load; a blunt global threshold would ignore that code-editing sessions and long-document sessions have different decay profiles.
 
 ## Goal
 
@@ -28,7 +26,7 @@ Five core decisions, locked in during brainstorm:
 
 1. **Hybrid prompting.** Two tiers: a soft "advisory" injected into Claude's context (invisible to the user) and a stronger "nudge" shown to the user as a `systemMessage`. The user always makes the final call.
 2. **Task-type aware thresholds.** The hook heuristically classifies each session (code-editing, exploration, planning, mixed) and applies a different `(advise_at, prompt_at)` pair per task type. Initial defaults are educated guesses; configurable per user.
-3. **Hybrid token estimator.** Prefer rich signals (statusline cache) when available; fall back to character-count ÷ 4 from the transcript JSONL when not. Works everywhere, works best where the platform exposes more.
+3. **Statusline-primary token estimator.** The statusline stdin exposes `context_window.used_percentage` and `context_window.context_window_size` directly (verified against current Claude Code docs). The statusline script captures this to a cache file; hooks read it. Only if no statusline data exists yet (cold start) does the plugin fall back to character-count ÷ 4 on the transcript slice since the last compact.
 4. **Dual-tier prompting with one-shot suppression.** Below `advise_at` → silent. Between advise and prompt → soft signal to Claude. At/above `prompt_at` → signal + user-visible nudge. If the user's next prompt does not contain `/compact`, suppress both tiers for ten turns.
 5. **Plugin + marketplace packaging.** Two repos: the plugin itself (`context-compactor`) and a marketplace manifest (`claude-marketplace`) that lists it. Hook runtime is Node.js (stdlib only — every Claude Code user already has Node, no `npm install` required to run the plugin).
 
@@ -84,30 +82,30 @@ config.json                                       ← optional user override
 Every user turn fires `UserPromptSubmit`. The hook:
 
 1. Sweeps expired state files (> 14 days).
-2. Reads stdin JSON: `session_id`, `transcript_path`, `hook_event_name`, `cwd`.
+2. Reads stdin JSON: `session_id`, `transcript_path`, `hook_event_name`, `cwd`, **`prompt`** (the user's submitted text — used in step 5 for the dismissal check).
 3. Loads `state[session_id]`; increments `turn_count`.
 4. If `suppressed_until_turn` is set and `turn_count < suppressed_until_turn` → save and exit silently.
-5. If `last_prompt_turn` is set and the user's most recent message does **not** contain `/compact` → this is a dismissal: set `suppressed_until_turn = turn_count + 10`, clear `last_prompt_turn`, save, exit silently.
-6. Run the estimator: prefer statusline cache if fresh (< 30s); else character-count ÷ 4 on the post-last-compact transcript slice (base64 blobs replaced with `"[image]"` placeholder).
+5. If `last_prompt_turn` is set and `prompt` does **not** contain `/compact` → this is a dismissal: set `suppressed_until_turn = turn_count + 10`, clear `last_prompt_turn`, save, exit silently.
+6. Run the estimator. Priority order: (a) fresh statusline cache (mtime < 30s) — use `used_percentage / 100` as the fraction; (b) stale statusline cache (any age, any data) — use its last-known fraction with a `stale: true` flag; (c) cold-start fallback — character-count ÷ 4 on the post-last-compact transcript slice (base64 blobs replaced with `"[image]"` placeholder) divided by a best-guess context limit (200000 unless overridden).
 7. Run the classifier over the last ~20 transcript turns: dominant tool-call mix → `code_edit` | `exploration` | `planning` | `mixed`.
 8. Resolve thresholds via `defaults.json` ⊕ `config.json` deep-merge.
-9. Emit output by tier. Hook output JSON shape follows the documented contract — `additionalContext` lives inside `hookSpecificOutput`, `systemMessage` is top-level:
+9. Emit output by tier. The hook contract places `additionalContext` inside `hookSpecificOutput`. `systemMessage` is listed in the universal hook output table ("warning message shown to the user") but is not explicitly documented per-event for UserPromptSubmit — its rendering behavior here is ambiguous. The plugin uses a **belt-and-suspenders strategy**: emit `systemMessage` at the top level *and* embed the user-visible nudge inside `additionalContext` with explicit "inform the user:" framing so Claude relays it even if the top-level field doesn't render. The pre-release checklist verifies which path actually surfaces.
    - `fraction < advise_at` → no output.
    - `advise_at ≤ fraction < prompt_at` (advise tier) →
      ```json
      { "hookSpecificOutput": { "hookEventName": "UserPromptSubmit",
-                               "additionalContext": "<advisory text>" } }
+                               "additionalContext": "[context-compactor advisory] <why we're flagging this>" } }
      ```
-   - `fraction ≥ prompt_at` (prompt tier) → same as above **plus** a top-level `systemMessage`:
+   - `fraction ≥ prompt_at` (prompt tier) →
      ```json
-     { "systemMessage": "<user-visible nudge>",
+     { "systemMessage": "⚠ Context ~<pct>% of decay-safe window for <task_type>. Consider /compact when your current sub-task finishes.",
        "hookSpecificOutput": { "hookEventName": "UserPromptSubmit",
-                               "additionalContext": "<advisory text>" } }
+                               "additionalContext": "[context-compactor] <advisory>. Inform the user: context is past their <task_type> decay threshold; recommend they run /compact at the next natural boundary." } }
      ```
      Also set `last_prompt_turn = turn_count` in state.
 10. Save state. Exit 0.
 
-`PreCompact` fires on `/compact` and clears the session's state file — resets the state machine cleanly after a successful compaction.
+`PreCompact` fires for both manual (`/compact`) and automatic compactions. Either case should clear the session's state file — any stale `last_prompt_turn` or `suppressed_until_turn` is irrelevant after a compaction. The hook does not branch on the `matcher` ("manual" vs "auto"); it simply clears.
 
 `SessionEnd` clears the state file as best-effort cleanup; the TTL sweep covers sessions where `SessionEnd` doesn't fire.
 
@@ -119,9 +117,16 @@ Streams the JSONL transcript, finds the last `PostCompact` marker (or start-of-f
 ### `lib/estimator.js`
 ```
 estimate(transcriptPath, cacheDir) →
-  { tokens: number, fraction: number, source: "statusline"|"fallback", contextLimit: number }
+  { tokens: number, fraction: number, contextLimit: number,
+    source: "statusline_fresh" | "statusline_stale" | "fallback" }
 ```
-Tries statusline cache first (if mtime within `statusline_cache_ttl_seconds`, default 30s). Else sums character lengths from `transcript.readSinceLastCompact` and divides by 4. `contextLimit` from cache if present, else env `CLAUDE_CONTEXT_LIMIT`, else 200000.
+Three-tier priority:
+
+1. **Fresh statusline cache** (mtime within `statusline_cache_ttl_seconds`, default 30s) → use `context_window.used_percentage / 100` as `fraction`, `context_window.context_window_size` as `contextLimit`. Source: `"statusline_fresh"`. This is the primary path for any active session.
+2. **Stale statusline cache** (any age, any recorded data) → use last-known `used_percentage` anyway. It's a lower bound (context only grows between our reads); better than guessing. Source: `"statusline_stale"`.
+3. **Cold-start fallback** (no statusline cache has ever been written, e.g. first run before statusline has rendered) → sum character lengths from `transcript.readSinceLastCompact` and divide by 4. Divide by `env.CLAUDE_CONTEXT_LIMIT` if set, else `200000`. Source: `"fallback"`.
+
+Never returns `NaN` or negative values; clamps `fraction` to `[0, 1.5]` so a runaway estimate still sorts into the prompt tier.
 
 ### `lib/classifier.js`
 ```
@@ -182,7 +187,26 @@ One call: `state.clear(session_id, cacheDir)`; exit 0.
 Same as pre_compact — best-effort cleanup.
 
 ### `statusline/statusline.js`
-Runs on every statusline render. If stdin JSON contains token/context info, writes it atomically to `statusline-cache.json`. Prints the user's configured passthrough statusline string (respecting `passthrough_command` in config) — or a minimal default if none configured. The plugin "taps into" the statusline slot; it does not try to own the user's statusline UI.
+Runs on every statusline render. Reads stdin JSON (per Claude Code's documented statusline contract: `model`, `session_id`, `transcript_path`, `cwd`, `workspace`, `output_style`, and crucially `context_window` with `used_percentage`, `context_window_size`, `total_input_tokens`, `total_output_tokens`, `current_usage`).
+
+On every render, atomically writes:
+```json
+{
+  "schema_version": 1,
+  "used_percentage": 38,
+  "context_window_size": 200000,
+  "current_usage": {
+    "input_tokens": 8500,
+    "output_tokens": 1200,
+    "cache_creation_input_tokens": 5000,
+    "cache_read_input_tokens": 2000
+  },
+  "mtime": 1745200000000
+}
+```
+to `cacheDir/statusline-cache.json`.
+
+Then prints the user's configured passthrough statusline string (respecting `passthrough_command` in config — we shell out and pipe through), or a minimal default (`"{model} · {used_percentage}% ctx"`) if none configured. The plugin *taps into* the statusline slot; it does not try to dictate the user's statusline UI.
 
 ### `commands/compactor-status.md`
 Slash command that reads the current session's state file and reports: estimated fraction, source (statusline vs fallback), task type, thresholds, suppression status, last nudge turn. No state mutation.
@@ -226,16 +250,16 @@ Slash command that reads the current session's state file and reports: estimated
 User prompt → hook estimates fraction < advise_at → no output. Invisible to user and to Claude.
 
 ### Path B — Advise tier (`advise_at ≤ fraction < prompt_at`)
-Hook emits `hookSpecificOutput.additionalContext` only. Claude sees the advisory and uses judgment. User sees nothing. No state change beyond `last_fraction` / `last_task_type`.
+Hook emits `hookSpecificOutput.additionalContext` only. Claude sees the advisory and uses judgment. User sees nothing directly. No state change beyond `last_fraction` / `last_task_type`.
 
 ### Path C — Prompt tier then compact
-Turn N: hook emits `additionalContext` + `systemMessage`; sets `last_prompt_turn = N`.
-Turn N+1: user runs `/compact` → `PreCompact` hook clears state.
-Turn N+2: estimator sees post-compact transcript; fraction ≈ 0.15 → quiet turn.
+Turn N: hook emits top-level `systemMessage` **plus** `additionalContext` with "inform the user" framing; sets `last_prompt_turn = N`.
+Turn N+1: user runs `/compact` → `PreCompact` hook clears state (matcher value "manual" or "auto" both handled the same way).
+Turn N+2: statusline renders post-compact → cache updates to a lower `used_percentage`; estimator reads fresh low value → quiet turn.
 
 ### Path D — Prompt tier then dismissal
-Turn N: hook emits `systemMessage`; sets `last_prompt_turn = N`.
-Turn N+1: user sends any prompt not containing `/compact` → `suppressed_until_turn = N+11`; clear `last_prompt_turn`; exit silently.
+Turn N: hook emits prompt-tier output; sets `last_prompt_turn = N`.
+Turn N+1: user sends any prompt whose text does not contain `/compact` → `suppressed_until_turn = N+11`; clear `last_prompt_turn`; exit silently.
 Turns N+2…N+10: all checks suppressed; exit silently.
 Turn N+11: suppression expires; tier checks resume.
 
@@ -318,9 +342,11 @@ Spawn each hook as a real subprocess with stdin JSON, assert stdout JSON + state
 
 ### Pre-release manual checklist
 1. Install plugin locally via `/plugin marketplace add ./claude-marketplace`.
-2. Run a real session through all four paths; verify `systemMessage` renders and `/compactor-status` prints.
-3. `CONTEXT_COMPACTOR_DEBUG=1` trace matches expectations.
-4. `errors.log` stays empty across a clean run.
+2. Confirm the statusline contract: in a running session, verify `statusline-cache.json` is written and contains a non-zero `used_percentage`. If missing, the estimator will silently fall back and tests against the primary path won't actually exercise it.
+3. Verify the `systemMessage` rendering path: trigger a prompt-tier nudge (e.g. by lowering `prompt_at` temporarily to `0.01`). Confirm whether the yellow user-visible warning appears in the Claude Code UI. If it does NOT, document that `systemMessage` is not honored at UserPromptSubmit and rely on the embedded "inform the user" framing inside `additionalContext` as the sole user-visible channel.
+4. Run a real session through all four paths; verify `/compactor-status` prints sane values.
+5. `CONTEXT_COMPACTOR_DEBUG=1` trace matches expectations.
+6. `errors.log` stays empty across a clean run.
 
 ## Open questions (for future iteration, not v1)
 
@@ -331,6 +357,6 @@ Spawn each hook as a real subprocess with stdin JSON, assert stdout JSON + state
 ## What ships in v0.1.0
 
 - Plugin repo with manifest, three hooks, statusline, five lib modules, one slash command, `defaults.json`, tests, CI, `README.md`, `LICENSE`.
-- Marketplace repo with `marketplace.json` listing the plugin.
+- Marketplace repo with `.claude-plugin/marketplace.json` at its root. Per-plugin entry carries at minimum the required `name` and `source` fields, plus `description`, `version`, `author`, `repository`, `license`, `keywords`, `category`.
 - Installation docs in `README.md` covering `/plugin marketplace add` and `/plugin install`.
 - No telemetry, no network, no external dependencies.
