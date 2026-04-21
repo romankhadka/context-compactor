@@ -1,0 +1,22 @@
+{
+  "name": "context-compactor",
+  "version": "0.1.0",
+  "description": "Task-aware context monitor for Claude Code — nudges /compact at the right moment so output quality doesn't decay.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test tests/**/*.test.js",
+    "test:unit": "node --test tests/unit/**/*.test.js",
+    "test:scenario": "node --test tests/scenario/**/*.test.js",
+    "test:integration": "node --test tests/integration/**/*.test.js"
+  },
+  "license": "MIT",
+  "author": "Roman Khadka",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OWNER/context-compactor"
+  },
+  "keywords": ["claude-code", "plugin", "context", "compaction"]
+}
