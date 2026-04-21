@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "code_edit":   { "advise_at": 0.35, "prompt_at": 0.55 },
+    "exploration": { "advise_at": 0.40, "prompt_at": 0.60 },
+    "planning":    { "advise_at": 0.45, "prompt_at": 0.65 },
+    "mixed":       { "advise_at": 0.35, "prompt_at": 0.55 }
+  },
+  "suppression_turns": 10,
+  "statusline_cache_ttl_seconds": 30,
+  "state_file_ttl_days": 14
+}
