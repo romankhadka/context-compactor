@@ -35,11 +35,11 @@ These are initial educated guesses, not empirically calibrated. Easy to override
 
 ```
 # In Claude Code
-/plugin marketplace add https://github.com/OWNER/claude-marketplace
+/plugin marketplace add https://github.com/romankhadka/context-compactor
 /plugin install context-compactor
 ```
 
-That's it. Node 18+ is required (you already have it if you run Claude Code). No `npm install` step — the plugin uses Node's stdlib only.
+That's it. Node 18+ is required (you already have it if you run Claude Code). No `npm install` step — the plugin uses Node's stdlib only. The repo hosts its own `.claude-plugin/marketplace.json`, so one URL gets you both the marketplace and the plugin.
 
 ## Configuration
 

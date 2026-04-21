@@ -1,0 +1,17 @@
+{
+  "name": "context-compactor-marketplace",
+  "owner": { "name": "Roman Khadka" },
+  "plugins": [
+    {
+      "name": "context-compactor",
+      "source": ".",
+      "description": "Task-aware context monitor: nudges /compact before output quality decays.",
+      "version": "0.1.0",
+      "author": { "name": "Roman Khadka" },
+      "repository": "https://github.com/romankhadka/context-compactor",
+      "license": "MIT",
+      "keywords": ["context", "compaction", "quality", "monitor"],
+      "category": "productivity"
+    }
+  ]
+}
