@@ -45,7 +45,7 @@ test("equal counts across two buckets → mixed", () => {
 
 test("only counts last CLASSIFIER_WINDOW messages", () => {
   const older = Array(CLASSIFIER_WINDOW * 2).fill(null).map(() => assistantTool("WebFetch"));
-  const recent = [assistantTool("Edit"), assistantTool("Edit"), assistantTool("Edit")];
+  const recent = Array(CLASSIFIER_WINDOW).fill(null).map(() => assistantTool("Edit"));
   assert.equal(classify([...older, ...recent]), "code_edit");
 });
 
