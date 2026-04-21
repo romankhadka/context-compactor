@@ -133,3 +133,26 @@ test("Reset inside suppression window: PreCompact clears state", async () => {
   assert.equal(readState(dir, "G"), null);
   rmSync(dir, { recursive: true });
 });
+
+test("Path D expiry: turn at suppressed_until_turn produces tier output again", async () => {
+  const dir = mkTemp();
+  writeStatusline(dir, 65);
+  const txn = writeTranscript(dir, [
+    { type: "assistant", message: { content: [{ type: "tool_use", name: "Edit" }] } },
+  ]);
+  // Turn 1: prompt tier (sets last_prompt_turn = 1)
+  await runUps(dir, "H", txn, "start");
+  // Turn 2: dismissal (sets suppressed_until_turn = 2 + 10 = 12)
+  await runUps(dir, "H", txn, "dismiss");
+  // Turns 3-11: suppressed
+  for (let i = 0; i < 9; i++) {
+    const r = await runUps(dir, "H", txn, "more");
+    assert.equal(r.stdout.trim(), "", `turn ${i + 3} should be suppressed`);
+  }
+  // Turn 12: at the expiry boundary; tier checks resume and emit prompt-tier
+  const expiry = await runUps(dir, "H", txn, "still at high context");
+  assert.notEqual(expiry.stdout.trim(), "", "turn 12 should NOT be suppressed");
+  const out = JSON.parse(expiry.stdout);
+  assert.ok(out.systemMessage, "turn 12 should re-emit prompt tier since fraction is still 65%");
+  rmSync(dir, { recursive: true });
+});

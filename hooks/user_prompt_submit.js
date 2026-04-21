@@ -5,7 +5,7 @@ import { load, save, sweepExpired } from "../lib/state.js";
 import { estimate } from "../lib/estimator.js";
 import { readSinceLastCompact } from "../lib/transcript.js";
 import { classify } from "../lib/classifier.js";
-import { resolve as resolveThresholds, loadUserConfig } from "../lib/thresholds.js";
+import { resolve as resolveThresholds, resolveGlobals, loadUserConfig } from "../lib/thresholds.js";
 
 const cacheDir = resolveCacheDir();
 
@@ -51,6 +51,9 @@ async function main() {
   const state = load(cacheDir, sessionId);
   state.turn_count += 1;
 
+  const userConfig = loadUserConfig(cacheDir);
+  const globals = resolveGlobals(userConfig);
+
   if (state.suppressed_until_turn !== null && state.turn_count < state.suppressed_until_turn) {
     save(cacheDir, sessionId, state);
     debug(`suppressed until turn ${state.suppressed_until_turn}`);
@@ -61,8 +64,7 @@ async function main() {
   }
 
   if (state.last_prompt_turn !== null && !prompt.includes("/compact")) {
-    const userConfigForSuppression = loadUserConfig(cacheDir);
-    const thresholds = resolveThresholds(state.last_task_type ?? "mixed", userConfigForSuppression);
+    const thresholds = resolveThresholds(state.last_task_type ?? "mixed", userConfig);
     state.suppressed_until_turn = state.turn_count + thresholds.suppression_turns;
     state.last_prompt_turn = null;
     save(cacheDir, sessionId, state);
@@ -76,7 +78,7 @@ async function main() {
   let estimation = { fraction: 0, source: "fallback", tokens: 0, contextLimit: 200000 };
   let messages = [];
   try {
-    estimation = await estimate(transcriptPath, cacheDir);
+    estimation = await estimate(transcriptPath, cacheDir, globals.statusline_cache_ttl_seconds * 1000);
     messages = await readSinceLastCompact(transcriptPath);
   } catch (e) {
     logError(cacheDir, "user_prompt_submit", "estimate_or_parse_failed", e);
@@ -85,7 +87,6 @@ async function main() {
   }
 
   const taskType = classify(messages);
-  const userConfig = loadUserConfig(cacheDir);
   const thresholds = resolveThresholds(taskType, userConfig);
 
   state.last_fraction = estimation.fraction;

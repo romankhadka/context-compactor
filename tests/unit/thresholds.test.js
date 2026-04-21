@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolve, loadUserConfig } from "../../lib/thresholds.js";
+import { resolve, resolveGlobals, loadUserConfig } from "../../lib/thresholds.js";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -52,4 +52,9 @@ test("loadUserConfig returns {} when file corrupt (no throw)", () => {
   writeFileSync(path.join(dir, "config.json"), "not json");
   assert.deepEqual(loadUserConfig(dir), {});
   rmSync(dir, { recursive: true });
+});
+
+test("resolveGlobals returns defaults and honors user override", () => {
+  assert.equal(resolveGlobals({}).statusline_cache_ttl_seconds, 30);
+  assert.equal(resolveGlobals({ statusline_cache_ttl_seconds: 60 }).statusline_cache_ttl_seconds, 60);
 });

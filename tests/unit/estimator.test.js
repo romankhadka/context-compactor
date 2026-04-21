@@ -73,3 +73,11 @@ test("corrupt statusline cache falls back to transcript", async () => {
   assert.equal(res.source, "fallback");
   rmSync(dir, { recursive: true });
 });
+
+test("uses user TTL override when provided", async () => {
+  const dir = mkTemp();
+  writeCache(dir, { schema_version: 1, used_percentage: 50, context_window_size: 200000 }, 45);
+  const res = await estimate("/fake/transcript", dir, 60 * 1000);
+  assert.equal(res.source, "statusline_fresh");
+  rmSync(dir, { recursive: true });
+});
