@@ -1,0 +1,21 @@
+{
+  "name": "context-compactor",
+  "version": "0.1.0",
+  "description": "Task-aware context monitor: nudges you to /compact at the right moment so output quality doesn't decay.",
+  "author": { "name": "Roman Khadka" },
+  "hooks": {
+    "UserPromptSubmit": [
+      { "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/user_prompt_submit.js" }
+    ],
+    "PreCompact": [
+      { "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/pre_compact.js" }
+    ],
+    "SessionEnd": [
+      { "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/session_end.js" }
+    ]
+  },
+  "statusline": {
+    "command": "node ${CLAUDE_PLUGIN_ROOT}/statusline/statusline.js"
+  },
+  "commands": ["commands/compactor-status.md"]
+}
